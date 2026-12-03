@@ -27,6 +27,11 @@ namespace ams::cfg {
         AMS_ABORT("TODO: How should this work?");
     }
 
+    bool IsProgramContentInModRoot(ncm::ProgramId program_id) {
+        AMS_UNUSED(program_id);
+        AMS_ABORT("TODO: How should this work?");
+    }
+
     /* HBL Configuration utilities. */
     const char *GetHblPath() {
         AMS_ABORT("TODO: How should this work?");

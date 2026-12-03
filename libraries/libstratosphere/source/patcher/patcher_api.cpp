@@ -214,13 +214,12 @@ namespace ams::patcher {
 
     }
 
-    void LocateAndApplyIpsPatchesToModule(const char *mount_name, const char *patch_dir_name, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
+    static void LocateAndApplyIpsPatchesFromDirectoryImpl(const char *mount_name, const char *patches_subpath, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
         /* Ensure only one thread tries to apply patches at a time. */
         std::scoped_lock lk(g_apply_patch_lock);
 
-        /* Inspect all patches from /atmosphere/<patch_dir>/<*>/<*>.ips */
         char path[fs::EntryNameLengthMax + 1];
-        util::SNPrintf(path, sizeof(path), "%s:/atmosphere/%s", mount_name, patch_dir_name);
+        util::SNPrintf(path, sizeof(path), "%s:/%s", mount_name, patches_subpath);
         const size_t patches_dir_path_len = std::strlen(path);
 
         /* Open the patch directory. */
@@ -282,6 +281,16 @@ namespace ams::patcher {
                 }
             }
         }
+    }
+
+    void LocateAndApplyIpsPatchesToModule(const char *mount_name, const char *patch_dir_name, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
+        char patches_subpath[fs::EntryNameLengthMax + 1];
+        util::SNPrintf(patches_subpath, sizeof(patches_subpath), "atmosphere/%s", patch_dir_name);
+        LocateAndApplyIpsPatchesFromDirectoryImpl(mount_name, patches_subpath, protected_size, offset, module_id, mapped_module, mapped_size);
+    }
+
+    void LocateAndApplyIpsPatchesToModuleFromDirectory(const char *mount_name, const char *patch_dir_path, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
+        LocateAndApplyIpsPatchesFromDirectoryImpl(mount_name, patch_dir_path, protected_size, offset, module_id, mapped_module, mapped_size);
     }
 
 }

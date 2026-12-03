@@ -152,6 +152,10 @@ namespace ams::mitm {
             /* Open global SD card file system, so that other threads can begin using the SD. */
             mitm::fs::OpenGlobalSdCardFileSystem();
 
+            mitm::fs::CreateSdDirectory("/lfs_mods");
+            mitm::fs::CreateSdDirectory("/lfs_mods/contents");
+            mitm::fs::CreateSdDirectory("/lfs_mods/exefs_patches");
+
             /* Mount the sd card at a convenient mountpoint. */
             R_DISCARD(ams::fs::MountSdCard(ams::fs::impl::SdCardFileSystemMountName));
 

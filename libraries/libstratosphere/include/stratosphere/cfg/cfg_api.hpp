@@ -32,6 +32,8 @@ namespace ams::cfg {
     /* Locale utilities. */
     OverrideLocale GetOverrideLocale(ncm::ProgramId program_id);
 
+    bool IsProgramContentInModRoot(ncm::ProgramId program_id);
+
     /* Flag utilities. */
     bool HasFlag(const sm::MitmProcessInfo &process_info, const char *flag);
     bool HasContentSpecificFlag(ncm::ProgramId program_id, const char *flag);

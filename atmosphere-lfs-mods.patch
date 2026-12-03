@@ -1,0 +1,465 @@
+--- a/libraries/libstratosphere/include/stratosphere/cfg/cfg_api.hpp
++++ b/libraries/libstratosphere/include/stratosphere/cfg/cfg_api.hpp
+@@ -32,6 +32,8 @@
+     /* Locale utilities. */
+     OverrideLocale GetOverrideLocale(ncm::ProgramId program_id);
+ 
++    bool IsProgramContentInModRoot(ncm::ProgramId program_id);
++
+     /* Flag utilities. */
+     bool HasFlag(const sm::MitmProcessInfo &process_info, const char *flag);
+     bool HasContentSpecificFlag(ncm::ProgramId program_id, const char *flag);
+--- a/libraries/libstratosphere/include/stratosphere/patcher/patcher_api.hpp
++++ b/libraries/libstratosphere/include/stratosphere/patcher/patcher_api.hpp
+@@ -23,4 +23,6 @@
+     /* Helper for applying to code binaries. */
+     void LocateAndApplyIpsPatchesToModule(const char *mount_name, const char *patch_dir, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size);
+ 
++    void LocateAndApplyIpsPatchesToModuleFromDirectory(const char *mount_name, const char *patch_dir_path, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size);
++
+ }
+--- a/libraries/libstratosphere/source/cfg/cfg_override.board.nintendo_nx.inc
++++ b/libraries/libstratosphere/source/cfg/cfg_override.board.nintendo_nx.inc
+@@ -339,45 +339,74 @@
+             util::SNPrintf(dst, fs::MountNameLengthMax + 1, "#ini%08x", g_ini_mount_count.fetch_add(1));
+         }
+ 
+-        void ParseIniFile(util::ini::Handler handler, const char *path, void *user_ctx) {
+-            /* Mount the SD card. */
+-            char mount_name[fs::MountNameLengthMax + 1];
+-            GetIniMountName(mount_name);
+-            if (R_FAILED(fs::MountSdCard(mount_name))) {
+-                return;
+-            }
+-            ON_SCOPE_EXIT { fs::Unmount(mount_name); };
+-
+-            /* Open the file. */
++        Result ParseIniFileUnderMount(const char *mount_name, util::ini::Handler handler, const char *path, void *user_ctx) {
+             fs::FileHandle file;
+             {
+                 char full_path[fs::EntryNameLengthMax + 1];
+                 util::SNPrintf(full_path, sizeof(full_path), "%s:/%s", mount_name, path[0] == '/' ? path + 1 : path);
+-                if (R_FAILED(fs::OpenFile(std::addressof(file), full_path, fs::OpenMode_Read))) {
+-                    return;
+-                }
++                R_TRY(fs::OpenFile(std::addressof(file), full_path, fs::OpenMode_Read));
+             }
+             ON_SCOPE_EXIT { fs::CloseFile(file); };
+ 
+-            /* Parse the config. */
+             util::ini::ParseFile(file, user_ctx, handler);
++            R_SUCCEED();
++        }
++
++        Result ParseIniFile(util::ini::Handler handler, const char *path, void *user_ctx) {
++            char mount_name[fs::MountNameLengthMax + 1];
++            GetIniMountName(mount_name);
++            R_TRY(fs::MountSdCard(mount_name));
++            ON_SCOPE_EXIT { fs::Unmount(mount_name); };
++
++            R_RETURN(ParseIniFileUnderMount(mount_name, handler, path, user_ctx));
+         }
+ 
+         void RefreshOverrideConfiguration() {
+-            ParseIniFile(OverrideConfigIniHandler, "/atmosphere/config/override_config.ini", nullptr);
++            R_DISCARD(ParseIniFile(OverrideConfigIniHandler, "/atmosphere/config/override_config.ini", nullptr));
+         }
+ 
+-        ContentSpecificOverrideConfig GetContentOverrideConfig(ncm::ProgramId program_id) {
++        bool IsProgramContentInModRootUnderMount(const char *mount_name, ncm::ProgramId program_id) {
++            if (!ncm::IsApplicationId(program_id)) {
++                return false;
++            }
++
+             char path[fs::EntryNameLengthMax + 1];
+-            util::SNPrintf(path, sizeof(path), "/atmosphere/contents/%016" PRIx64 "/config.ini", program_id.value);
++            util::SNPrintf(path, sizeof(path), "%s:/lfs_mods/contents/%016" PRIx64, mount_name, program_id.value);
++
++            fs::DirectoryHandle dir;
++            if (R_FAILED(fs::OpenDirectory(std::addressof(dir), path, fs::OpenDirectoryMode_All))) {
++                return false;
++            }
++            ON_SCOPE_EXIT { fs::CloseDirectory(dir); };
++
++            s64 num_entries = 0;
++            return R_SUCCEEDED(fs::GetDirectoryEntryCount(std::addressof(num_entries), dir)) && num_entries > 0;
++        }
+ 
++        ContentSpecificOverrideConfig GetContentOverrideConfig(ncm::ProgramId program_id) {
+             ContentSpecificOverrideConfig config = {
+                 .override_key = g_default_override_key,
+                 .cheat_enable_key = g_default_cheat_enable_key,
+             };
+             std::memset(std::addressof(config.locale), 0xCC, sizeof(config.locale));
+ 
+-            ParseIniFile(ContentSpecificIniHandler, path, std::addressof(config));
++            char mount_name[fs::MountNameLengthMax + 1];
++            GetIniMountName(mount_name);
++            if (R_FAILED(fs::MountSdCard(mount_name))) {
++                return config;
++            }
++            ON_SCOPE_EXIT { fs::Unmount(mount_name); };
++
++            char path[fs::EntryNameLengthMax + 1];
++
++            if (IsProgramContentInModRootUnderMount(mount_name, program_id)) {
++                util::SNPrintf(path, sizeof(path), "/lfs_mods/contents/%016" PRIx64 "/config.ini", program_id.value);
++                R_DISCARD(ParseIniFileUnderMount(mount_name, ContentSpecificIniHandler, path, std::addressof(config)));
++                return config;
++            }
++
++            util::SNPrintf(path, sizeof(path), "/atmosphere/contents/%016" PRIx64 "/config.ini", program_id.value);
++            R_DISCARD(ParseIniFileUnderMount(mount_name, ContentSpecificIniHandler, path, std::addressof(config)));
+             return config;
+         }
+ 
+@@ -437,6 +466,21 @@
+         return GetContentOverrideConfig(program_id).locale;
+     }
+ 
++    bool IsProgramContentInModRoot(ncm::ProgramId program_id) {
++        if (!ncm::IsApplicationId(program_id)) {
++            return false;
++        }
++
++        char mount_name[fs::MountNameLengthMax + 1];
++        GetIniMountName(mount_name);
++        if (R_FAILED(fs::MountSdCard(mount_name))) {
++            return false;
++        }
++        ON_SCOPE_EXIT { fs::Unmount(mount_name); };
++
++        return IsProgramContentInModRootUnderMount(mount_name, program_id);
++    }
++
+     /* HBL Configuration utilities. */
+     const char *GetHblPath() {
+         return g_hbl_sd_path;
+--- a/libraries/libstratosphere/source/cfg/cfg_override.generic.inc
++++ b/libraries/libstratosphere/source/cfg/cfg_override.generic.inc
+@@ -27,6 +27,11 @@
+         AMS_ABORT("TODO: How should this work?");
+     }
+ 
++    bool IsProgramContentInModRoot(ncm::ProgramId program_id) {
++        AMS_UNUSED(program_id);
++        AMS_ABORT("TODO: How should this work?");
++    }
++
+     /* HBL Configuration utilities. */
+     const char *GetHblPath() {
+         AMS_ABORT("TODO: How should this work?");
+--- a/libraries/libstratosphere/source/fs/fs_code.cpp
++++ b/libraries/libstratosphere/source/fs/fs_code.cpp
+@@ -111,8 +111,13 @@
+             /* Ensure we don't access the SD card too early. */
+             R_UNLESS(cfg::IsSdCardInitialized(), fs::ResultSdCardNotPresent());
+ 
+-            /* Print a path to the program's package. */
+             fssrv::sf::Path sf_path;
++
++            if (ncm::IsApplicationId(program_id)) {
++                R_TRY(FormatToFspPath(std::addressof(sf_path), "%s:/lfs_mods/contents/%016" PRIx64 "/exefs.nsp", impl::SdCardFileSystemMountName, program_id.value));
++                R_SUCCEED_IF(R_SUCCEEDED(OpenPackageFileSystemImpl(out, sf_path)));
++            }
++
+             R_TRY(FormatToFspPath(std::addressof(sf_path), "%s:/atmosphere/contents/%016" PRIx64 "/exefs.nsp", impl::SdCardFileSystemMountName, program_id.value));
+ 
+             R_RETURN(OpenPackageFileSystemImpl(out, sf_path));
+@@ -277,6 +282,8 @@
+                         return;
+                     }
+ 
++                    const char *content_root = cfg::IsProgramContentInModRoot(program_id) ? "/lfs_mods/contents" : "/atmosphere/contents";
++
+                     /* Create a redirection filesystem to the relevant content folder. */
+                     auto subdir_fs = std::make_unique<fssystem::SubDirectoryFileSystem>(std::move(sd_fs));
+                     if (subdir_fs == nullptr) {
+@@ -284,7 +291,7 @@
+                     }
+ 
+                     fs::Path path;
+-                    R_ABORT_UNLESS(path.InitializeWithFormat("/atmosphere/contents/%016" PRIx64 "/exefs", program_id.value));
++                    R_ABORT_UNLESS(path.InitializeWithFormat("%s/%016" PRIx64 "/exefs", content_root, program_id.value));
+                     R_ABORT_UNLESS(path.Normalize(fs::PathFlags{}));
+ 
+                     R_ABORT_UNLESS(subdir_fs->Initialize(path));
+--- a/libraries/libstratosphere/source/patcher/patcher_api.cpp
++++ b/libraries/libstratosphere/source/patcher/patcher_api.cpp
+@@ -214,13 +214,12 @@
+ 
+     }
+ 
+-    void LocateAndApplyIpsPatchesToModule(const char *mount_name, const char *patch_dir_name, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
++    static void LocateAndApplyIpsPatchesFromDirectoryImpl(const char *mount_name, const char *patches_subpath, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
+         /* Ensure only one thread tries to apply patches at a time. */
+         std::scoped_lock lk(g_apply_patch_lock);
+ 
+-        /* Inspect all patches from /atmosphere/<patch_dir>/<*>/<*>.ips */
+         char path[fs::EntryNameLengthMax + 1];
+-        util::SNPrintf(path, sizeof(path), "%s:/atmosphere/%s", mount_name, patch_dir_name);
++        util::SNPrintf(path, sizeof(path), "%s:/%s", mount_name, patches_subpath);
+         const size_t patches_dir_path_len = std::strlen(path);
+ 
+         /* Open the patch directory. */
+@@ -284,4 +283,14 @@
+         }
+     }
+ 
++    void LocateAndApplyIpsPatchesToModule(const char *mount_name, const char *patch_dir_name, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
++        char patches_subpath[fs::EntryNameLengthMax + 1];
++        util::SNPrintf(patches_subpath, sizeof(patches_subpath), "atmosphere/%s", patch_dir_name);
++        LocateAndApplyIpsPatchesFromDirectoryImpl(mount_name, patches_subpath, protected_size, offset, module_id, mapped_module, mapped_size);
++    }
++
++    void LocateAndApplyIpsPatchesToModuleFromDirectory(const char *mount_name, const char *patch_dir_path, size_t protected_size, size_t offset, const ro::ModuleId *module_id, u8 *mapped_module, size_t mapped_size) {
++        LocateAndApplyIpsPatchesFromDirectoryImpl(mount_name, patch_dir_path, protected_size, offset, module_id, mapped_module, mapped_size);
++    }
++
+ }
+--- a/stratosphere/ams_mitm/source/amsmitm_fs_utils.cpp
++++ b/stratosphere/ams_mitm/source/amsmitm_fs_utils.cpp
+@@ -32,6 +32,34 @@
+             R_SUCCEED();
+         }
+ 
++        constexpr const char ProgramModRootDirectory[]    = "/lfs_mods/contents";
++        constexpr const char SystemContentRootDirectory[] = "/atmosphere/contents";
++
++        constexpr size_t MaxCachedProgramContentRoots = 0x10;
++
++        constinit os::SdkMutex g_content_root_cache_lock;
++        util::BoundedMap<ncm::ProgramId, const char *, MaxCachedProgramContentRoots> g_content_root_cache;
++
++        const char *GetContentRootDirectory(ncm::ProgramId program_id) {
++            if (!ncm::IsApplicationId(program_id)) {
++                return SystemContentRootDirectory;
++            }
++
++            {
++                std::scoped_lock lk(g_content_root_cache_lock);
++                if (auto *cached = g_content_root_cache.Find(program_id); cached != nullptr) {
++                    return *cached;
++                }
++            }
++
++            const char *root = cfg::IsProgramContentInModRoot(program_id) ? ProgramModRootDirectory : SystemContentRootDirectory;
++
++            std::scoped_lock lk(g_content_root_cache_lock);
++            g_content_root_cache.InsertOrAssign(program_id, std::move(root));
++
++            return root;
++        }
++
+         void FormatAtmosphereRomfsPath(char *dst_path, size_t dst_path_size, ncm::ProgramId program_id, const char *src_path) {
+             return FormatAtmosphereSdPath(dst_path, dst_path_size, program_id, "romfs", src_path);
+         }
+@@ -169,22 +197,33 @@
+     }
+ 
+     void FormatAtmosphereSdPath(char *dst_path, size_t dst_path_size, ncm::ProgramId program_id, const char *src_path) {
++        const char *content_root = GetContentRootDirectory(program_id);
++
+         if (src_path[0] == '/') {
+-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx%s", static_cast<u64>(program_id), src_path);
++            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx%s", content_root, static_cast<u64>(program_id), src_path);
+         } else {
+-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx/%s", static_cast<u64>(program_id), src_path);
++            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx/%s", content_root, static_cast<u64>(program_id), src_path);
+         }
+     }
+ 
+     void FormatAtmosphereSdPath(char *dst_path, size_t dst_path_size, ncm::ProgramId program_id, const char *subdir, const char *src_path) {
++        const char *content_root = GetContentRootDirectory(program_id);
++
+         if (src_path[0] == '/') {
+-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx/%s%s", static_cast<u64>(program_id), subdir, src_path);
++            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx/%s%s", content_root, static_cast<u64>(program_id), subdir, src_path);
+         } else {
+-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx/%s/%s", static_cast<u64>(program_id), subdir, src_path);
++            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx/%s/%s", content_root, static_cast<u64>(program_id), subdir, src_path);
+         }
+     }
+ 
++    void InvalidateSdContentRootCache(ncm::ProgramId program_id) {
++        std::scoped_lock lk(g_content_root_cache_lock);
++        g_content_root_cache.Remove(program_id);
++    }
++
+     bool HasSdRomfsContent(ncm::ProgramId program_id) {
++        InvalidateSdContentRootCache(program_id);
++
+         /* Check if romfs.bin is present. */
+         {
+             FsFile romfs_file;
+--- a/stratosphere/ams_mitm/source/amsmitm_fs_utils.hpp
++++ b/stratosphere/ams_mitm/source/amsmitm_fs_utils.hpp
+@@ -49,6 +49,8 @@
+ 
+     bool HasSdRomfsContent(ncm::ProgramId program_id);
+ 
++    void InvalidateSdContentRootCache(ncm::ProgramId program_id);
++
+     Result SaveAtmosphereSdFile(FsFile *out, ncm::ProgramId program_id, const char *path, void *data, size_t size);
+     Result CreateAndOpenAtmosphereSdFile(FsFile *out, ncm::ProgramId program_id, const char *path, size_t size);
+ 
+--- a/stratosphere/ams_mitm/source/amsmitm_initialization.cpp
++++ b/stratosphere/ams_mitm/source/amsmitm_initialization.cpp
+@@ -152,6 +152,10 @@
+             /* Open global SD card file system, so that other threads can begin using the SD. */
+             mitm::fs::OpenGlobalSdCardFileSystem();
+ 
++            mitm::fs::CreateSdDirectory("/lfs_mods");
++            mitm::fs::CreateSdDirectory("/lfs_mods/contents");
++            mitm::fs::CreateSdDirectory("/lfs_mods/exefs_patches");
++
+             /* Mount the sd card at a convenient mountpoint. */
+             R_DISCARD(ams::fs::MountSdCard(ams::fs::impl::SdCardFileSystemMountName));
+ 
+--- a/stratosphere/ams_mitm/source/fs_mitm/fs_mitm_service.cpp
++++ b/stratosphere/ams_mitm/source/fs_mitm/fs_mitm_service.cpp
+@@ -166,6 +166,8 @@
+     }
+ 
+     bool HasSdManualHtmlContent(ncm::ProgramId program_id) {
++        InvalidateSdContentRootCache(program_id);
++
+         /* Directory must exist. */
+         FsDir d;
+         if (R_SUCCEEDED(OpenAtmosphereSdDirectory(std::addressof(d), program_id, ProgramWebContentDir, fs::OpenDirectoryMode_Directory))) {
+--- a/stratosphere/ams_mitm/source/mitm_pm/mitm_pm_module.hpp
++++ b/stratosphere/ams_mitm/source/mitm_pm/mitm_pm_module.hpp
+@@ -19,6 +19,6 @@
+ 
+ namespace ams::mitm::pm {
+ 
+-    DEFINE_MITM_MODULE_CLASS(0x1000, AMS_GET_SYSTEM_THREAD_PRIORITY(fs, WorkerThreadPool) - 2);
++    DEFINE_MITM_MODULE_CLASS(0x8000, AMS_GET_SYSTEM_THREAD_PRIORITY(fs, WorkerThreadPool) - 2);
+ 
+ }
+--- a/stratosphere/dmnt/source/cheat/impl/dmnt_cheat_api.cpp
++++ b/stratosphere/dmnt/source/cheat/impl/dmnt_cheat_api.cpp
+@@ -99,6 +99,7 @@
+                 bool m_enable_cheats_by_default = true;
+                 bool m_always_save_cheat_toggles = false;
+                 bool m_should_save_cheat_toggles = false;
++                bool m_cheats_use_mod_root = false;
+                 CheatEntry m_cheat_entries[MaxCheatCount] = {};
+                 FrozenAddressMap m_frozen_addresses_map = {};
+ 
+@@ -1069,14 +1070,19 @@
+             /* Reset existing entries. */
+             this->ResetAllCheatEntries();
+ 
+-            /* Open the file for program/module_id. */
++            m_cheats_use_mod_root = cfg::IsProgramContentInModRoot(program_id);
++
+             fs::FileHandle file;
+             {
+                 char path[fs::EntryNameLengthMax + 1];
+-                util::SNPrintf(path, sizeof(path), "sdmc:/atmosphere/contents/%016lx/cheats/%02x%02x%02x%02x%02x%02x%02x%02x.txt", program_id.value,
++                util::SNPrintf(path, sizeof(path), "sdmc:/lfs_mods/contents/%016lx/cheats/%02x%02x%02x%02x%02x%02x%02x%02x.txt", program_id.value,
+                         module_id[0], module_id[1], module_id[2], module_id[3], module_id[4], module_id[5], module_id[6], module_id[7]);
+                 if (R_FAILED(fs::OpenFile(std::addressof(file), path, fs::OpenMode_Read))) {
+-                    return false;
++                    util::SNPrintf(path, sizeof(path), "sdmc:/atmosphere/contents/%016lx/cheats/%02x%02x%02x%02x%02x%02x%02x%02x.txt", program_id.value,
++                            module_id[0], module_id[1], module_id[2], module_id[3], module_id[4], module_id[5], module_id[6], module_id[7]);
++                    if (R_FAILED(fs::OpenFile(std::addressof(file), path, fs::OpenMode_Read))) {
++                        return false;
++                    }
+                 }
+             }
+             ON_SCOPE_EXIT { fs::CloseFile(file); };
+@@ -1106,11 +1112,10 @@
+             /* Unless we successfully parse, don't save toggles on close. */
+             m_should_save_cheat_toggles = false;
+ 
+-            /* Open the file for program_id. */
+             fs::FileHandle file;
+             {
+                 char path[fs::EntryNameLengthMax + 1];
+-                util::SNPrintf(path, sizeof(path), "sdmc:/atmosphere/contents/%016lx/cheats/toggles.txt", program_id.value);
++                util::SNPrintf(path, sizeof(path), "sdmc:/%s/%016lx/cheats/toggles.txt", m_cheats_use_mod_root ? "lfs_mods/contents" : "atmosphere/contents", program_id.value);
+                 if (R_FAILED(fs::OpenFile(std::addressof(file), path, fs::OpenMode_Read))) {
+                     /* No file presence is allowed. */
+                     return true;
+@@ -1141,11 +1146,10 @@
+         }
+ 
+         void CheatProcessManager::SaveCheatToggles(const ncm::ProgramId program_id) {
+-            /* Open the file for program_id. */
+             fs::FileHandle file;
+             {
+                 char path[fs::EntryNameLengthMax + 1];
+-                util::SNPrintf(path, sizeof(path), "sdmc:/atmosphere/contents/%016lx/cheats/toggles.txt", program_id.value);
++                util::SNPrintf(path, sizeof(path), "sdmc:/%s/%016lx/cheats/toggles.txt", m_cheats_use_mod_root ? "lfs_mods/contents" : "atmosphere/contents", program_id.value);
+                 R_DISCARD(fs::DeleteFile(path));
+                 R_DISCARD(fs::CreateFile(path, 0));
+                 if (R_FAILED(fs::OpenFile(std::addressof(file), path, fs::OpenMode_Write | fs::OpenMode_AllowAppend))) {
+--- a/stratosphere/loader/source/ldr_patcher.cpp
++++ b/stratosphere/loader/source/ldr_patcher.cpp
+@@ -22,6 +22,8 @@
+ 
+         constexpr const char *NsoPatchesDirectory = "exefs_patches";
+ 
++        constexpr const char *LfsModsNsoPatchesDirectory = "lfs_mods/exefs_patches";
++
+         /* Exefs patches want to prevent modification of header, */
+         /* and also want to adjust offset relative to mapped location. */
+         constexpr size_t NsoPatchesProtectedSize   = sizeof(NsoHeader);
+@@ -55,6 +57,42 @@
+             return (g_mounted_sd = true);
+         }
+ 
++        constexpr TimeSpan LfsModsPatchesPresenceCacheDuration = TimeSpan::FromMilliSeconds(500);
++
++        constinit os::SdkMutex g_lfs_mods_patches_lock;
++        constinit bool g_lfs_mods_exefs_patches_checked;
++        constinit bool g_lfs_mods_exefs_patches_present;
++        constinit os::Tick g_lfs_mods_exefs_patches_checked_at(0);
++
++        bool ProbeLfsModsExefsPatchesPresent() {
++            char path[fs::EntryNameLengthMax + 1];
++            util::SNPrintf(path, sizeof(path), "%s:/%s", LoaderSdMountName, LfsModsNsoPatchesDirectory);
++
++            fs::DirectoryHandle dir;
++            if (R_FAILED(fs::OpenDirectory(std::addressof(dir), path, fs::OpenDirectoryMode_Directory))) {
++                return false;
++            }
++            ON_SCOPE_EXIT { fs::CloseDirectory(dir); };
++
++            s64 num_entries = 0;
++            return R_SUCCEEDED(fs::GetDirectoryEntryCount(std::addressof(num_entries), dir)) && num_entries > 0;
++        }
++
++        bool HasLfsModsExefsPatches() {
++            std::scoped_lock lk(g_lfs_mods_patches_lock);
++
++            const os::Tick now = os::GetSystemTick();
++            if (g_lfs_mods_exefs_patches_checked && (now - g_lfs_mods_exefs_patches_checked_at).ToTimeSpan() < LfsModsPatchesPresenceCacheDuration) {
++                return g_lfs_mods_exefs_patches_present;
++            }
++
++            g_lfs_mods_exefs_patches_present    = ProbeLfsModsExefsPatchesPresent();
++            g_lfs_mods_exefs_patches_checked_at = now;
++            g_lfs_mods_exefs_patches_checked    = true;
++
++            return g_lfs_mods_exefs_patches_present;
++        }
++
+         bool IsUsb30ForceEnabled() {
+             std::scoped_lock lk(g_embedded_patch_lock);
+ 
+@@ -121,7 +159,12 @@
+ 
+         ro::ModuleId module_id;
+         std::memcpy(std::addressof(module_id.data), module_id_data, sizeof(module_id.data));
++
+         ams::patcher::LocateAndApplyIpsPatchesToModule(LoaderSdMountName, NsoPatchesDirectory, NsoPatchesProtectedSize, NsoPatchesProtectedOffset, std::addressof(module_id), reinterpret_cast<u8 *>(mapped_nso), mapped_size);
++
++        if (HasLfsModsExefsPatches()) {
++            ams::patcher::LocateAndApplyIpsPatchesToModuleFromDirectory(LoaderSdMountName, LfsModsNsoPatchesDirectory, NsoPatchesProtectedSize, NsoPatchesProtectedOffset, std::addressof(module_id), reinterpret_cast<u8 *>(mapped_nso), mapped_size);
++        }
+     }
+ 
+     /* Apply embedded patches. */

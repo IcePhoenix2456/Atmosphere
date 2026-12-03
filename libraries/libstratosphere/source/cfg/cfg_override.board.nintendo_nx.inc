@@ -339,45 +339,74 @@ namespace ams::cfg {
             util::SNPrintf(dst, fs::MountNameLengthMax + 1, "#ini%08x", g_ini_mount_count.fetch_add(1));
         }
 
-        void ParseIniFile(util::ini::Handler handler, const char *path, void *user_ctx) {
-            /* Mount the SD card. */
-            char mount_name[fs::MountNameLengthMax + 1];
-            GetIniMountName(mount_name);
-            if (R_FAILED(fs::MountSdCard(mount_name))) {
-                return;
-            }
-            ON_SCOPE_EXIT { fs::Unmount(mount_name); };
-
-            /* Open the file. */
+        Result ParseIniFileUnderMount(const char *mount_name, util::ini::Handler handler, const char *path, void *user_ctx) {
             fs::FileHandle file;
             {
                 char full_path[fs::EntryNameLengthMax + 1];
                 util::SNPrintf(full_path, sizeof(full_path), "%s:/%s", mount_name, path[0] == '/' ? path + 1 : path);
-                if (R_FAILED(fs::OpenFile(std::addressof(file), full_path, fs::OpenMode_Read))) {
-                    return;
-                }
+                R_TRY(fs::OpenFile(std::addressof(file), full_path, fs::OpenMode_Read));
             }
             ON_SCOPE_EXIT { fs::CloseFile(file); };
 
-            /* Parse the config. */
             util::ini::ParseFile(file, user_ctx, handler);
+            R_SUCCEED();
+        }
+
+        Result ParseIniFile(util::ini::Handler handler, const char *path, void *user_ctx) {
+            char mount_name[fs::MountNameLengthMax + 1];
+            GetIniMountName(mount_name);
+            R_TRY(fs::MountSdCard(mount_name));
+            ON_SCOPE_EXIT { fs::Unmount(mount_name); };
+
+            R_RETURN(ParseIniFileUnderMount(mount_name, handler, path, user_ctx));
         }
 
         void RefreshOverrideConfiguration() {
-            ParseIniFile(OverrideConfigIniHandler, "/atmosphere/config/override_config.ini", nullptr);
+            R_DISCARD(ParseIniFile(OverrideConfigIniHandler, "/atmosphere/config/override_config.ini", nullptr));
+        }
+
+        bool IsProgramContentInModRootUnderMount(const char *mount_name, ncm::ProgramId program_id) {
+            if (!ncm::IsApplicationId(program_id)) {
+                return false;
+            }
+
+            char path[fs::EntryNameLengthMax + 1];
+            util::SNPrintf(path, sizeof(path), "%s:/lfs_mods/contents/%016" PRIx64, mount_name, program_id.value);
+
+            fs::DirectoryHandle dir;
+            if (R_FAILED(fs::OpenDirectory(std::addressof(dir), path, fs::OpenDirectoryMode_All))) {
+                return false;
+            }
+            ON_SCOPE_EXIT { fs::CloseDirectory(dir); };
+
+            s64 num_entries = 0;
+            return R_SUCCEEDED(fs::GetDirectoryEntryCount(std::addressof(num_entries), dir)) && num_entries > 0;
         }
 
         ContentSpecificOverrideConfig GetContentOverrideConfig(ncm::ProgramId program_id) {
-            char path[fs::EntryNameLengthMax + 1];
-            util::SNPrintf(path, sizeof(path), "/atmosphere/contents/%016" PRIx64 "/config.ini", program_id.value);
-
             ContentSpecificOverrideConfig config = {
                 .override_key = g_default_override_key,
                 .cheat_enable_key = g_default_cheat_enable_key,
             };
             std::memset(std::addressof(config.locale), 0xCC, sizeof(config.locale));
 
-            ParseIniFile(ContentSpecificIniHandler, path, std::addressof(config));
+            char mount_name[fs::MountNameLengthMax + 1];
+            GetIniMountName(mount_name);
+            if (R_FAILED(fs::MountSdCard(mount_name))) {
+                return config;
+            }
+            ON_SCOPE_EXIT { fs::Unmount(mount_name); };
+
+            char path[fs::EntryNameLengthMax + 1];
+
+            if (IsProgramContentInModRootUnderMount(mount_name, program_id)) {
+                util::SNPrintf(path, sizeof(path), "/lfs_mods/contents/%016" PRIx64 "/config.ini", program_id.value);
+                R_DISCARD(ParseIniFileUnderMount(mount_name, ContentSpecificIniHandler, path, std::addressof(config)));
+                return config;
+            }
+
+            util::SNPrintf(path, sizeof(path), "/atmosphere/contents/%016" PRIx64 "/config.ini", program_id.value);
+            R_DISCARD(ParseIniFileUnderMount(mount_name, ContentSpecificIniHandler, path, std::addressof(config)));
             return config;
         }
 
@@ -435,6 +464,21 @@ namespace ams::cfg {
 
     OverrideLocale GetOverrideLocale(ncm::ProgramId program_id) {
         return GetContentOverrideConfig(program_id).locale;
+    }
+
+    bool IsProgramContentInModRoot(ncm::ProgramId program_id) {
+        if (!ncm::IsApplicationId(program_id)) {
+            return false;
+        }
+
+        char mount_name[fs::MountNameLengthMax + 1];
+        GetIniMountName(mount_name);
+        if (R_FAILED(fs::MountSdCard(mount_name))) {
+            return false;
+        }
+        ON_SCOPE_EXIT { fs::Unmount(mount_name); };
+
+        return IsProgramContentInModRootUnderMount(mount_name, program_id);
     }
 
     /* HBL Configuration utilities. */

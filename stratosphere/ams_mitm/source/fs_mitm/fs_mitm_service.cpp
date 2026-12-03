@@ -166,6 +166,8 @@ namespace ams::mitm::fs {
     }
 
     bool HasSdManualHtmlContent(ncm::ProgramId program_id) {
+        InvalidateSdContentRootCache(program_id);
+
         /* Directory must exist. */
         FsDir d;
         if (R_SUCCEEDED(OpenAtmosphereSdDirectory(std::addressof(d), program_id, ProgramWebContentDir, fs::OpenDirectoryMode_Directory))) {

@@ -22,6 +22,8 @@ namespace ams::ldr {
 
         constexpr const char *NsoPatchesDirectory = "exefs_patches";
 
+        constexpr const char *LfsModsNsoPatchesDirectory = "lfs_mods/exefs_patches";
+
         /* Exefs patches want to prevent modification of header, */
         /* and also want to adjust offset relative to mapped location. */
         constexpr size_t NsoPatchesProtectedSize   = sizeof(NsoHeader);
@@ -53,6 +55,42 @@ namespace ams::ldr {
             }
 
             return (g_mounted_sd = true);
+        }
+
+        constexpr TimeSpan LfsModsPatchesPresenceCacheDuration = TimeSpan::FromMilliSeconds(500);
+
+        constinit os::SdkMutex g_lfs_mods_patches_lock;
+        constinit bool g_lfs_mods_exefs_patches_checked;
+        constinit bool g_lfs_mods_exefs_patches_present;
+        constinit os::Tick g_lfs_mods_exefs_patches_checked_at(0);
+
+        bool ProbeLfsModsExefsPatchesPresent() {
+            char path[fs::EntryNameLengthMax + 1];
+            util::SNPrintf(path, sizeof(path), "%s:/%s", LoaderSdMountName, LfsModsNsoPatchesDirectory);
+
+            fs::DirectoryHandle dir;
+            if (R_FAILED(fs::OpenDirectory(std::addressof(dir), path, fs::OpenDirectoryMode_Directory))) {
+                return false;
+            }
+            ON_SCOPE_EXIT { fs::CloseDirectory(dir); };
+
+            s64 num_entries = 0;
+            return R_SUCCEEDED(fs::GetDirectoryEntryCount(std::addressof(num_entries), dir)) && num_entries > 0;
+        }
+
+        bool HasLfsModsExefsPatches() {
+            std::scoped_lock lk(g_lfs_mods_patches_lock);
+
+            const os::Tick now = os::GetSystemTick();
+            if (g_lfs_mods_exefs_patches_checked && (now - g_lfs_mods_exefs_patches_checked_at).ToTimeSpan() < LfsModsPatchesPresenceCacheDuration) {
+                return g_lfs_mods_exefs_patches_present;
+            }
+
+            g_lfs_mods_exefs_patches_present    = ProbeLfsModsExefsPatchesPresent();
+            g_lfs_mods_exefs_patches_checked_at = now;
+            g_lfs_mods_exefs_patches_checked    = true;
+
+            return g_lfs_mods_exefs_patches_present;
         }
 
         bool IsUsb30ForceEnabled() {
@@ -121,7 +159,12 @@ namespace ams::ldr {
 
         ro::ModuleId module_id;
         std::memcpy(std::addressof(module_id.data), module_id_data, sizeof(module_id.data));
+
         ams::patcher::LocateAndApplyIpsPatchesToModule(LoaderSdMountName, NsoPatchesDirectory, NsoPatchesProtectedSize, NsoPatchesProtectedOffset, std::addressof(module_id), reinterpret_cast<u8 *>(mapped_nso), mapped_size);
+
+        if (HasLfsModsExefsPatches()) {
+            ams::patcher::LocateAndApplyIpsPatchesToModuleFromDirectory(LoaderSdMountName, LfsModsNsoPatchesDirectory, NsoPatchesProtectedSize, NsoPatchesProtectedOffset, std::addressof(module_id), reinterpret_cast<u8 *>(mapped_nso), mapped_size);
+        }
     }
 
     /* Apply embedded patches. */

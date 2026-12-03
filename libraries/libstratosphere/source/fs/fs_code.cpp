@@ -111,8 +111,13 @@ namespace ams::fs {
             /* Ensure we don't access the SD card too early. */
             R_UNLESS(cfg::IsSdCardInitialized(), fs::ResultSdCardNotPresent());
 
-            /* Print a path to the program's package. */
             fssrv::sf::Path sf_path;
+
+            if (ncm::IsApplicationId(program_id)) {
+                R_TRY(FormatToFspPath(std::addressof(sf_path), "%s:/lfs_mods/contents/%016" PRIx64 "/exefs.nsp", impl::SdCardFileSystemMountName, program_id.value));
+                R_SUCCEED_IF(R_SUCCEEDED(OpenPackageFileSystemImpl(out, sf_path)));
+            }
+
             R_TRY(FormatToFspPath(std::addressof(sf_path), "%s:/atmosphere/contents/%016" PRIx64 "/exefs.nsp", impl::SdCardFileSystemMountName, program_id.value));
 
             R_RETURN(OpenPackageFileSystemImpl(out, sf_path));
@@ -277,6 +282,8 @@ namespace ams::fs {
                         return;
                     }
 
+                    const char *content_root = cfg::IsProgramContentInModRoot(program_id) ? "/lfs_mods/contents" : "/atmosphere/contents";
+
                     /* Create a redirection filesystem to the relevant content folder. */
                     auto subdir_fs = std::make_unique<fssystem::SubDirectoryFileSystem>(std::move(sd_fs));
                     if (subdir_fs == nullptr) {
@@ -284,7 +291,7 @@ namespace ams::fs {
                     }
 
                     fs::Path path;
-                    R_ABORT_UNLESS(path.InitializeWithFormat("/atmosphere/contents/%016" PRIx64 "/exefs", program_id.value));
+                    R_ABORT_UNLESS(path.InitializeWithFormat("%s/%016" PRIx64 "/exefs", content_root, program_id.value));
                     R_ABORT_UNLESS(path.Normalize(fs::PathFlags{}));
 
                     R_ABORT_UNLESS(subdir_fs->Initialize(path));

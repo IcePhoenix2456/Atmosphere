@@ -32,6 +32,34 @@ namespace ams::mitm::fs {
             R_SUCCEED();
         }
 
+        constexpr const char ProgramModRootDirectory[]    = "/lfs_mods/contents";
+        constexpr const char SystemContentRootDirectory[] = "/atmosphere/contents";
+
+        constexpr size_t MaxCachedProgramContentRoots = 0x10;
+
+        constinit os::SdkMutex g_content_root_cache_lock;
+        util::BoundedMap<ncm::ProgramId, const char *, MaxCachedProgramContentRoots> g_content_root_cache;
+
+        const char *GetContentRootDirectory(ncm::ProgramId program_id) {
+            if (!ncm::IsApplicationId(program_id)) {
+                return SystemContentRootDirectory;
+            }
+
+            {
+                std::scoped_lock lk(g_content_root_cache_lock);
+                if (auto *cached = g_content_root_cache.Find(program_id); cached != nullptr) {
+                    return *cached;
+                }
+            }
+
+            const char *root = cfg::IsProgramContentInModRoot(program_id) ? ProgramModRootDirectory : SystemContentRootDirectory;
+
+            std::scoped_lock lk(g_content_root_cache_lock);
+            g_content_root_cache.InsertOrAssign(program_id, std::move(root));
+
+            return root;
+        }
+
         void FormatAtmosphereRomfsPath(char *dst_path, size_t dst_path_size, ncm::ProgramId program_id, const char *src_path) {
             return FormatAtmosphereSdPath(dst_path, dst_path_size, program_id, "romfs", src_path);
         }
@@ -169,22 +197,33 @@ namespace ams::mitm::fs {
     }
 
     void FormatAtmosphereSdPath(char *dst_path, size_t dst_path_size, ncm::ProgramId program_id, const char *src_path) {
+        const char *content_root = GetContentRootDirectory(program_id);
+
         if (src_path[0] == '/') {
-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx%s", static_cast<u64>(program_id), src_path);
+            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx%s", content_root, static_cast<u64>(program_id), src_path);
         } else {
-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx/%s", static_cast<u64>(program_id), src_path);
+            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx/%s", content_root, static_cast<u64>(program_id), src_path);
         }
     }
 
     void FormatAtmosphereSdPath(char *dst_path, size_t dst_path_size, ncm::ProgramId program_id, const char *subdir, const char *src_path) {
+        const char *content_root = GetContentRootDirectory(program_id);
+
         if (src_path[0] == '/') {
-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx/%s%s", static_cast<u64>(program_id), subdir, src_path);
+            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx/%s%s", content_root, static_cast<u64>(program_id), subdir, src_path);
         } else {
-            util::SNPrintf(dst_path, dst_path_size, "/atmosphere/contents/%016lx/%s/%s", static_cast<u64>(program_id), subdir, src_path);
+            util::SNPrintf(dst_path, dst_path_size, "%s/%016lx/%s/%s", content_root, static_cast<u64>(program_id), subdir, src_path);
         }
     }
 
+    void InvalidateSdContentRootCache(ncm::ProgramId program_id) {
+        std::scoped_lock lk(g_content_root_cache_lock);
+        g_content_root_cache.Remove(program_id);
+    }
+
     bool HasSdRomfsContent(ncm::ProgramId program_id) {
+        InvalidateSdContentRootCache(program_id);
+
         /* Check if romfs.bin is present. */
         {
             FsFile romfs_file;
