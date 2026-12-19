@@ -6,7 +6,7 @@ ARG PYTHON_LZ4_VERSION=2.2.1
 ARG PYTHON_LZ4_SHA256=9f529a443f9eb1b49d040f0791bb3934c64b9a927609a30319c3b82f93d9525a
 
 RUN apt update && \
-    apt install automake build-essential ca-certificates wget libbz2-dev libffi-dev libgdbm-dev liblz4-dev libncurses5-dev libreadline-dev libsqlite3-dev libssl-dev liblzma-dev sudo tk-dev uuid-dev zlib1g-dev python3-lz4 python3-pip meson ninja-build python3-mako python3-setuptools bison flex -y && \
+    apt install automake build-essential ca-certificates wget libbz2-dev libffi-dev libgdbm-dev liblz4-dev libncurses5-dev libreadline-dev libsqlite3-dev libssl-dev liblzma-dev sudo tk-dev uuid-dev zlib1g-dev python3-lz4 python3-pip meson ninja-build python3-mako python3-setuptools bison flex bzip2 -y && \
     cd /tmp && \
     wget -q https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tgz && \
     echo "${PYTHON_SHA256}  Python-${PYTHON_VERSION}.tgz" | sha256sum --check && \
@@ -67,6 +67,16 @@ RUN cd /tmp && \
     ninja -C build install && \
     cd /tmp && \
     rm -rf /tmp/uam
+
+# Install dekotools (dekodef, dekomme) needed to build deko3d
+RUN cd /tmp && \
+    git clone --depth 1 https://github.com/fincs/dekotools.git /tmp/dekotools && \
+    cd /tmp/dekotools && \
+    meson setup build --prefix=/opt/devkitpro/tools && \
+    ninja -C build && \
+    cp build/dekodef build/dekomme /opt/devkitpro/tools/bin/ && \
+    cd /tmp && \
+    rm -rf /tmp/dekotools
 
 # Install latest deko3d from Git
 ADD https://api.github.com/repos/devkitPro/deko3d/git/refs/heads/master /tmp/deko3d-version.json
