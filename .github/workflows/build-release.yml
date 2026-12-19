@@ -41,8 +41,11 @@ jobs:
             atmosphere-builder:latest \
             bash -c '
               git config --global --add safe.directory /workspace
+              which uam && uam --version || echo "WARNING: uam not found in PATH"
+              make -C troposphere/haze
               make -j"$(nproc)" dist-no-debug-nx_release
             '
+
 
       - name: List generated archives
         run: find . -maxdepth 2 -name "*.zip" -ls
