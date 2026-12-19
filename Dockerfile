@@ -26,49 +26,38 @@ RUN apt update && \
 # Install latest hactool & switch-tools from dkp pacman & update everything
 # RUN dkp-pacman -S switch-tools hactool --noconfirm && dkp-pacman -Syu --noconfirm
 
-# # Install hactool from Git (optional)
-ENV HACTOOL_REV=1d64a83450e025622f3468c28fc4164dad2c5ef6
+# Install latest hactool from Git
+ADD https://api.github.com/repos/SciresM/hactool/git/refs/heads/master /tmp/hactool-version.json
 RUN cd /tmp && \
-    mkdir -p /tmp/hactool && \
+    git clone --depth 1 https://github.com/SciresM/hactool.git /tmp/hactool && \
     cd /tmp/hactool && \
-    git init && \
-    git remote add origin https://github.com/SciresM/hactool.git && \
-    git fetch --depth 1 origin $HACTOOL_REV && \
-    git reset --hard FETCH_HEAD && \
     cp config.mk.template config.mk && \
-    make -j$(nproc) && \
+    make -j"$(nproc)" && \
     cp hactool /opt/devkitpro/tools/bin/hactool && \
     cd /tmp && \
-    rm -rf /tmp/hactool
+    rm -rf /tmp/hactool /tmp/hactool-version.json
 
-# # Install switch-tools from Git (optional)
-ENV SWITCH_TOOLS_REV=22756068dd0ed6ff9734c59cb4f99ebd3f62555b
+# Install latest switch-tools from Git
+ADD https://api.github.com/repos/switchbrew/switch-tools/git/refs/heads/master /tmp/switch-tools-version.json
 RUN cd /tmp && \
-    mkdir -p /tmp/switch-tools && \
+    git clone --depth 1 https://github.com/switchbrew/switch-tools.git /tmp/switch-tools && \
     cd /tmp/switch-tools && \
-    git init && \
-    git remote add origin https://github.com/switchbrew/switch-tools.git && \
-    git fetch --depth 1 origin $SWITCH_TOOLS_REV && \
-    git reset --hard FETCH_HEAD && \
-    ./autogen.sh && ./configure && make -j$(nproc) && \
+    ./autogen.sh && ./configure && make -j"$(nproc)" && \
     make install prefix=/opt/devkitpro/tools && \
     cd /tmp && \
-    rm -rf /tmp/switch-tools
+    rm -rf /tmp/switch-tools /tmp/switch-tools-version.json
 
-# Install libnx from Git (optional)
-# ENV LIBNX_REV=146c3d1446d35546943c7b6cfcd479bc1f5e9b67
-# RUN cd /tmp && \
-#     mkdir -p /tmp/libnx && \
-#     cd /tmp/libnx && \
-#     git init && \
-#     git remote add origin https://github.com/switchbrew/libnx.git && \
-#     git fetch --depth 1 origin $LIBNX_REV && \
-#     git reset --hard FETCH_HEAD && \
-#     make -j$(nproc) && \
-#     cd nx && \
-#     make install && \
-#     cd /tmp && \
-#     rm -rf /tmp/libnx
+# Install latest libnx from Git
+ADD https://api.github.com/repos/switchbrew/libnx/git/refs/heads/master /tmp/libnx-version.json
+RUN cd /tmp && \
+    git clone --depth 1 https://github.com/switchbrew/libnx.git /tmp/libnx && \
+    cd /tmp/libnx && \
+    make -j"$(nproc)" && \
+    cd nx && \
+    make install && \
+    cd /tmp && \
+    rm -rf /tmp/libnx /tmp/libnx-version.json
+
 
 RUN useradd -m atmosphere && \
     echo "atmosphere ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/atmosphere && \
