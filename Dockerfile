@@ -6,7 +6,7 @@ ARG PYTHON_LZ4_VERSION=2.2.1
 ARG PYTHON_LZ4_SHA256=9f529a443f9eb1b49d040f0791bb3934c64b9a927609a30319c3b82f93d9525a
 
 RUN apt update && \
-    apt install automake build-essential ca-certificates wget libbz2-dev libffi-dev libgdbm-dev liblz4-dev libncurses5-dev libreadline-dev libsqlite3-dev libssl-dev liblzma-dev sudo tk-dev uuid-dev zlib1g-dev python3-lz4 python3-pip -y && \
+    apt install automake build-essential ca-certificates wget libbz2-dev libffi-dev libgdbm-dev liblz4-dev libncurses5-dev libreadline-dev libsqlite3-dev libssl-dev liblzma-dev sudo tk-dev uuid-dev zlib1g-dev python3-lz4 python3-pip meson ninja-build -y && \
     cd /tmp && \
     wget -q https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tgz && \
     echo "${PYTHON_SHA256}  Python-${PYTHON_VERSION}.tgz" | sha256sum --check && \
@@ -58,6 +58,24 @@ RUN cd /tmp && \
     cd /tmp && \
     rm -rf /tmp/libnx /tmp/libnx-version.json
 
+# Install uam (shader compiler for deko3d) from Git
+RUN cd /tmp && \
+    git clone --depth 1 https://github.com/devkitPro/uam.git /tmp/uam && \
+    cd /tmp/uam && \
+    meson setup build --prefix=/opt/devkitpro/tools && \
+    ninja -C build && \
+    ninja -C build install && \
+    cd /tmp && \
+    rm -rf /tmp/uam
+
+# Install latest deko3d from Git
+ADD https://api.github.com/repos/devkitPro/deko3d/git/refs/heads/master /tmp/deko3d-version.json
+RUN cd /tmp && \
+    git clone --depth 1 https://github.com/devkitPro/deko3d.git /tmp/deko3d && \
+    cd /tmp/deko3d && \
+    make -j"$(nproc)" install && \
+    cd /tmp && \
+    rm -rf /tmp/deko3d /tmp/deko3d-version.json
 
 RUN useradd -m atmosphere && \
     echo "atmosphere ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/atmosphere && \
