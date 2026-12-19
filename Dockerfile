@@ -24,36 +24,36 @@ RUN apt update && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/doc /usr/share/man
     
 # Install latest hactool & switch-tools from dkp pacman & update everything
-RUN dkp-pacman -S switch-tools hactool --noconfirm && dkp-pacman -Syu --noconfirm
+# RUN dkp-pacman -S switch-tools hactool --noconfirm && dkp-pacman -Syu --noconfirm
 
 # # Install hactool from Git (optional)
-# ENV HACTOOL_REV=1d64a83450e025622f3468c28fc4164dad2c5ef6
-# RUN cd /tmp && \
-#     mkdir -p /tmp/hactool && \
-#     cd /tmp/hactool && \
-#     git init && \
-#     git remote add origin https://github.com/SciresM/hactool.git && \
-#     git fetch --depth 1 origin $HACTOOL_REV && \
-#     git reset --hard FETCH_HEAD && \
-#     cp config.mk.template config.mk && \
-#     make -j$(nproc) && \
-#     cp hactool /opt/devkitpro/tools/bin/hactool && \
-#     cd /tmp && \
-#     rm -rf /tmp/hactool
+ENV HACTOOL_REV=1d64a83450e025622f3468c28fc4164dad2c5ef6
+RUN cd /tmp && \
+    mkdir -p /tmp/hactool && \
+    cd /tmp/hactool && \
+    git init && \
+    git remote add origin https://github.com/SciresM/hactool.git && \
+    git fetch --depth 1 origin $HACTOOL_REV && \
+    git reset --hard FETCH_HEAD && \
+    cp config.mk.template config.mk && \
+    make -j$(nproc) && \
+    cp hactool /opt/devkitpro/tools/bin/hactool && \
+    cd /tmp && \
+    rm -rf /tmp/hactool
 
 # # Install switch-tools from Git (optional)
-# ENV SWITCH_TOOLS_REV=22756068dd0ed6ff9734c59cb4f99ebd3f62555b
-# RUN cd /tmp && \
-#     mkdir -p /tmp/switch-tools && \
-#     cd /tmp/switch-tools && \
-#     git init && \
-#     git remote add origin https://github.com/switchbrew/switch-tools.git && \
-#     git fetch --depth 1 origin $SWITCH_TOOLS_REV && \
-#     git reset --hard FETCH_HEAD && \
-#     ./autogen.sh && ./configure && make -j$(nproc) && \
-#     make install prefix=/opt/devkitpro/tools && \
-#     cd /tmp && \
-#     rm -rf /tmp/switch-tools
+ENV SWITCH_TOOLS_REV=22756068dd0ed6ff9734c59cb4f99ebd3f62555b
+RUN cd /tmp && \
+    mkdir -p /tmp/switch-tools && \
+    cd /tmp/switch-tools && \
+    git init && \
+    git remote add origin https://github.com/switchbrew/switch-tools.git && \
+    git fetch --depth 1 origin $SWITCH_TOOLS_REV && \
+    git reset --hard FETCH_HEAD && \
+    ./autogen.sh && ./configure && make -j$(nproc) && \
+    make install prefix=/opt/devkitpro/tools && \
+    cd /tmp && \
+    rm -rf /tmp/switch-tools
 
 # Install libnx from Git (optional)
 # ENV LIBNX_REV=146c3d1446d35546943c7b6cfcd479bc1f5e9b67
